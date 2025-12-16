@@ -1,0 +1,92 @@
+import cv2
+from ultralytics import YOLO
+import time
+
+# --- Configuration ---
+CAMERA_ID = 0  # Testing with ID 0 as the most general access method
+MODEL_NAME = 'yolov8n.pt' # YOLOv8 nano model (fastest and lightest)
+
+# --- Initialization ---
+try:
+    # 1. Load the pre-trained YOLO model
+    model = YOLO(MODEL_NAME)
+    
+    # 2. Open the video capture device
+    # The new opencv-contrib-python should handle the camera stack
+    # Force OpenCV to use the Libcamera GStreamer pipeline.
+# This is often the only way to get reliable frames on modern Pi OS.
+# We ignore the CAMERA_ID variable for this specific method.
+GSTREAMER_PIPELINE = (
+    'libcamerasrc ! '
+    'video/x-raw, width=640, height=480, framerate=30/1 ! '
+    'videoconvert ! '
+    'video/x-raw, format=BGR ! appsink'
+)
+cap = cv2.VideoCapture(GSTREAMER_PIPELINE, cv2.CAP_GSTREAMER)
+
+    if not cap.isOpened():
+        print(f"Error: Cannot open camera with ID {CAMERA_ID}. Check connection/ID.")
+        exit()
+
+    print(f"Successfully loaded YOLO model and opened camera {CAMERA_ID}.")
+    print("Point the camera at some objects (pen, phone, cup).")
+    print("Press Ctrl+C to stop the script.")
+
+    # --- Main Loop ---
+    start_time = time.time()
+    frame_count = 0
+
+    while True:
+        # Capture frame-by-frame
+        ret, frame = cap.read()
+        if not ret:
+            print("Can't receive frame (stream end?). Exiting ...")
+            break
+
+        frame_count += 1
+        
+        # --- Run YOLO Detection ---
+        # The stream=True argument is critical for efficient real-time detection
+        results = model(frame, verbose=False, stream=True) 
+
+        # --- Process and Report Detections ---
+        for result in results:
+            if result.boxes:
+                # The .names attribute contains the labels (e.g., 0: 'person')
+                names = result.names
+                
+                # Loop through each detected bounding box
+                for box in result.boxes:
+                    class_id = int(box.cls[0])
+                    label = names[class_id]
+                    confidence = float(box.conf[0])
+                    
+                    # Convert bounding box coordinates to a simple list
+                    coords = [round(c, 2) for c in box.xyxy[0].tolist()]
+
+                    # Print detection information to the SSH terminal
+                    print(f"Detected: {label} ({confidence:.2f}) at coords: {coords}")
+        
+        # Calculate and print FPS every 30 frames for performance check
+        if frame_count % 30 == 0:
+            end_time = time.time()
+            elapsed_time = end_time - start_time
+            current_fps = 30 / elapsed_time
+            print(f"--- FPS: {current_fps:.1f} ---")
+            start_time = end_time
+            frame_count = 0
+            
+        # Small delay to keep the terminal from flooding too fast
+        time.sleep(0.05) 
+
+except KeyboardInterrupt:
+    print("\nScript manually stopped by user (Ctrl+C).")
+    
+except Exception as e:
+    print(f"An unexpected error occurred: {e}")
+
+finally:
+    # When everything is done, release the capture and exit
+    if 'cap' in locals() and cap.isOpened():
+        cap.release()
+    print("Vision pipeline finished and resources released."
